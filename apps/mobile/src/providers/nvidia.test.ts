@@ -132,4 +132,35 @@ describe("NVIDIA NIM provider", () => {
     await expect(pending).rejects.toThrow(/request was cancelled/i);
     expect(hangingFetch).toHaveBeenCalledOnce();
   });
+
+  it("retries temporary NVIDIA errors with backoff and succeeds", async () => {
+    vi.useFakeTimers();
+    const ok = () => new Response(JSON.stringify({
+      choices: [{ message: { content: "Done.", tool_calls: [] } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("slow down", { status: 429 }))
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = new NvidiaProvider("test-key", "example/model")
+      .complete([{ role: "user", content: "Hi" }], []);
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    await expect(pending).resolves.toEqual({ content: "Done.", toolCalls: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops retrying after the configured limit and reports the final status", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue(new Response("busy", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = new NvidiaProvider("test-key", "example/model").complete([], []);
+    const assertion = expect(pending).rejects.toThrow("NVIDIA NIM returned 429");
+    await vi.advanceTimersByTimeAsync(3_000);
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

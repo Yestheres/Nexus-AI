@@ -29,6 +29,12 @@ export class ToolRegistry {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
       return JSON.stringify({ error: `Tool "${name}" expects a JSON object.` });
     }
-    return await tool.execute(input as Record<string, unknown>);
+    try {
+      return await tool.execute(input as Record<string, unknown>);
+    } catch {
+      return JSON.stringify({
+        error: `Tool "${name}" failed. Error details were withheld.`,
+      });
+    }
   }
 }

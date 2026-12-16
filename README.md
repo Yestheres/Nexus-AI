@@ -57,7 +57,7 @@ With the device online, test these prompts separately:
 
 The app sends tool schemas with `tool_choice: "auto"`, executes returned tool calls locally, sends their results back as `role: "tool"` messages, and requests a final answer. These prompts are a manual verification checklist, not evidence that a live NVIDIA call has already succeeded. A live test requires an API key and an installed app.
 
-While a request is running, the composer shows a stop button. Tapping it aborts the HTTP request; the draft is restored and no incomplete exchange is saved. Network failures, HTTP errors, empty provider responses, and the 90-second timeout are shown as errors rather than generated fallback answers.
+While a request is running, the composer shows a stop button. Tapping it aborts the HTTP request; the draft is restored and no incomplete exchange is saved. Temporary NVIDIA HTTP errors (429, 502, 503, and 504) are retried up to twice with backoff; the retries remain cancellable. The provider receives at most the 40 most recent stored messages, starting at a user turn. Network failures, final HTTP errors, empty provider responses, and the 90-second timeout are shown as errors rather than generated fallback answers. If a local tool throws, the model receives a generic failure result without the exception details.
 
 ## Development checks
 

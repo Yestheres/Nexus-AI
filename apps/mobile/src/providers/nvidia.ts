@@ -6,6 +6,29 @@ import type {
 } from "@nexus/core";
 
 const CHAT_COMPLETIONS_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRIES = 2;
+const BASE_RETRY_DELAY_MS = 1_000;
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -41,40 +64,46 @@ export class NvidiaProvider implements AIProvider {
     let response: Response;
     let payload: unknown;
     try {
-      response = await fetch(CHAT_COMPLETIONS_URL, {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: this.model,
-          messages: messages.map((message) => ({
-            role: message.role,
-            content: message.content,
-            ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
-            ...(message.toolCalls?.length
-              ? {
-                  tool_calls: message.toolCalls.map((call) => ({
-                    id: call.id,
-                    type: "function",
-                    function: { name: call.name, arguments: call.arguments },
-                  })),
-                }
-              : {}),
-          })),
-          tools: tools.map((tool) => ({
-            type: "function",
-            function: {
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.parameters,
-            },
-          })),
-          tool_choice: tools.length ? "auto" : "none",
-        }),
-      });
+      const request = () =>
+        fetch(CHAT_COMPLETIONS_URL, {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            Authorization: `Bearer ${this.apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: this.model,
+            messages: messages.map((message) => ({
+              role: message.role,
+              content: message.content,
+              ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
+              ...(message.toolCalls?.length
+                ? {
+                    tool_calls: message.toolCalls.map((call) => ({
+                      id: call.id,
+                      type: "function",
+                      function: { name: call.name, arguments: call.arguments },
+                    })),
+                  }
+                : {}),
+            })),
+            tools: tools.map((tool) => ({
+              type: "function",
+              function: {
+                name: tool.name,
+                description: tool.description,
+                parameters: tool.parameters,
+              },
+            })),
+            tool_choice: tools.length ? "auto" : "none",
+          }),
+        });
+      response = await request();
+      for (let attempt = 0; attempt < MAX_RETRIES && RETRYABLE_STATUSES.has(response.status); attempt++) {
+        await wait(BASE_RETRY_DELAY_MS * 2 ** attempt, controller.signal);
+        response = await request();
+      }
       if (!response.ok) {
         const details = (await response.text()).slice(0, 400);
         throw new Error(`NVIDIA NIM returned ${response.status}: ${details || response.statusText}`);

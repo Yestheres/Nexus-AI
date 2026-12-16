@@ -30,4 +30,20 @@ describe("tool registry", () => {
     registry.register(echoTool);
     expect(() => registry.register(echoTool)).toThrow(/already registered/i);
   });
+
+  it("withholds internal exception details when a tool throws", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      ...echoTool,
+      name: "boom",
+      execute: () => {
+        throw new Error("sensitive internal detail");
+      },
+    });
+
+    const result = JSON.parse(await registry.execute("boom", "{}")) as { error: string };
+
+    expect(result.error).toContain("failed");
+    expect(result.error).not.toContain("sensitive internal detail");
+  });
 });

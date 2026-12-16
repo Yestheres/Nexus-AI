@@ -4,7 +4,14 @@ import { createLocalId, getConversation, getMessages, saveExchange } from "@/sto
 import { tools } from "@/tools";
 
 const MAX_TOOL_ROUNDS = 5;
+export const MAX_HISTORY_MESSAGES = 40;
 const SYSTEM_PROMPT = `You are NEXUS AI, a helpful assistant. Be clear and honest. Use calculate for arithmetic and get_current_datetime for current date or time questions. Use other available tools when useful, and never claim a tool ran unless it returned a result.`;
+
+function trimHistory<T extends { role: string }>(history: T[]): T[] {
+  const recent = history.slice(-MAX_HISTORY_MESSAGES);
+  const firstUser = recent.findIndex((message) => message.role === "user");
+  return firstUser > 0 ? recent.slice(firstUser) : recent;
+}
 
 export async function sendChatMessage(
   database: SqliteConnection,
@@ -21,7 +28,7 @@ export async function sendChatMessage(
   const previous = isNew ? [] : await getMessages(database, id);
   const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
-    ...previous.map(({ role, content: text }) => ({ role, content: text })),
+    ...trimHistory(previous).map(({ role, content: text }) => ({ role, content: text })),
     { role: "user", content },
   ];
 

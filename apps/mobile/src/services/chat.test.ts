@@ -2,9 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AIProvider, ChatMessage, ProviderCompletion, ToolCall, ToolDefinition } from "@nexus/core";
 import type { SqliteConnection } from "@/storage/database";
-import { getMessages, initializeDatabase, listConversations } from "@/storage/database";
+import { createLocalId, getMessages, initializeDatabase, listConversations, saveExchange } from "@/storage/database";
 import { NvidiaProvider } from "@/providers/nvidia";
-import { sendChatMessage } from "./chat";
+import { MAX_HISTORY_MESSAGES, sendChatMessage } from "./chat";
 
 class MemorySqliteConnection implements SqliteConnection {
   private readonly database = new DatabaseSync(":memory:");
@@ -171,5 +171,34 @@ describe("chat tool-calling workflow", () => {
 
     await expect(pending).rejects.toThrow(/cancelled/i);
     await expect(listConversations(database)).resolves.toEqual([]);
+  });
+});
+
+describe("chat history window", () => {
+  it("sends a bounded recent history beginning with a user message", async () => {
+    database = new MemorySqliteConnection();
+    await initializeDatabase(database);
+    const id = createLocalId();
+    for (let i = 0; i < 40; i++) {
+      await saveExchange(database, id, `question ${i}`, `answer ${i}`, i === 0);
+    }
+    const seen: ChatMessage[][] = [];
+    const provider: AIProvider = {
+      id: "history-provider",
+      label: "History provider",
+      async complete(messages) {
+        seen.push(structuredClone(messages));
+        return { content: "ok", toolCalls: [] };
+      },
+    };
+
+    await sendChatMessage(database, provider, id, "latest question");
+
+    const sent = seen[0];
+    const history = sent.slice(1, -1);
+    expect(history.length).toBeLessThanOrEqual(MAX_HISTORY_MESSAGES);
+    expect(history[0].role).toBe("user");
+    expect(history.at(-1)).toMatchObject({ role: "assistant", content: "answer 39" });
+    expect(sent.at(-1)).toMatchObject({ role: "user", content: "latest question" });
   });
 });
