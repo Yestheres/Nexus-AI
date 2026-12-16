@@ -1,0 +1,29 @@
+{
+  "name": "nexus-ai",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "start": "npm run start --workspace @nexus/mobile",
+    "android": "npm run android --workspace @nexus/mobile",
+    "build": "npm run build --workspace @nexus/core && npm run export:android --workspace @nexus/mobile",
+    "test": "npm run build --workspace @nexus/core && vitest run",
+    "typecheck": "npm run build --workspace @nexus/core && npm run typecheck --workspace @nexus/mobile"
+  },
+  "devDependencies": {
+    "minimatch": "11.0.10",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "minimatch": "11.0.10"
+  },
+  "engines": {
+    "node": ">=22.13.0",
+    "npm": ">=10"
+  }
+}

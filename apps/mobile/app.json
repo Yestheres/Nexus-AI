@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "NEXUS AI",
+    "slug": "nexus-ai",
+    "scheme": "nexusai",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "plugins": [
+      "expo-router",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ],
+      "expo-sqlite"
+    ],
+    "android": {
+      "package": "com.yestheres.nexusai",
+      "allowBackup": false,
+      "permissions": [],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
