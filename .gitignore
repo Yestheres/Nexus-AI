@@ -5,6 +5,8 @@ coverage/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.apk
+*.aab
 .expo/
 android/
 ios/

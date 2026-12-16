@@ -4,13 +4,14 @@ import { createLocalId, getConversation, getMessages, saveExchange } from "@/sto
 import { tools } from "@/tools";
 
 const MAX_TOOL_ROUNDS = 5;
-const SYSTEM_PROMPT = `You are NEXUS AI, a helpful assistant. Be clear and honest. Use available tools when useful, and never claim a tool ran unless it returned a result.`;
+const SYSTEM_PROMPT = `You are NEXUS AI, a helpful assistant. Be clear and honest. Use calculate for arithmetic and get_current_datetime for current date or time questions. Use other available tools when useful, and never claim a tool ran unless it returned a result.`;
 
 export async function sendChatMessage(
   database: SqliteConnection,
   provider: AIProvider,
   conversationId: string | null,
   content: string,
+  signal?: AbortSignal,
 ): Promise<{ conversationId: string; title: string; answer: string }> {
   const isNew = conversationId === null;
   const id = conversationId ?? createLocalId();
@@ -26,7 +27,9 @@ export async function sendChatMessage(
 
   let answer: string | null = null;
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-    const completion = await provider.complete(messages, tools.definitions());
+    if (signal?.aborted) throw new Error("Chat request was cancelled.");
+    const completion = await provider.complete(messages, tools.definitions(), signal);
+    if (signal?.aborted) throw new Error("Chat request was cancelled.");
     if (!completion.toolCalls.length) {
       answer = completion.content?.trim() || null;
       break;
@@ -45,6 +48,7 @@ export async function sendChatMessage(
     }
   }
 
+  if (signal?.aborted) throw new Error("Chat request was cancelled.");
   if (!answer) throw new Error("The provider returned an empty answer.");
   await saveExchange(database, id, content, answer, isNew);
   return {

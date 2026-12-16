@@ -36,7 +36,42 @@ describe("NVIDIA NIM provider", () => {
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://integrate.api.nvidia.com/v1/chat/completions");
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-key");
-    expect(JSON.parse(String(options.body)).model).toBe("example/model");
+    const body = JSON.parse(String(options.body));
+    expect(body.model).toBe("example/model");
+    expect(body.tool_choice).toBe("auto");
+    expect(body.tools[0].function.name).toBe("calculate");
+  });
+
+  it("serializes assistant tool calls and tool results using the NVIDIA chat format", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: "The result is 4.", tool_calls: [] } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new NvidiaProvider("test-key", "example/model");
+
+    await provider.complete([
+      {
+        role: "assistant",
+        content: null,
+        toolCalls: [{ id: "call_1", name: "calculate", arguments: '{"expression":"2+2"}' }],
+      },
+      { role: "tool", content: '{"result":4}', toolCallId: "call_1" },
+    ], []);
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.messages).toEqual([
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{
+          id: "call_1",
+          type: "function",
+          function: { name: "calculate", arguments: '{"expression":"2+2"}' },
+        }],
+      },
+      { role: "tool", content: '{"result":4}', tool_call_id: "call_1" },
+    ]);
+    expect(body.tool_choice).toBe("none");
   });
 
   it("surfaces API errors and refuses missing credentials", async () => {
@@ -81,5 +116,20 @@ describe("NVIDIA NIM provider", () => {
     const timeoutAssertion = expect(pending).rejects.toThrow(/timed out after 90 seconds/i);
     await vi.advanceTimersByTimeAsync(90_000);
     await timeoutAssertion;
+  });
+
+  it("aborts an in-flight HTTP request when the caller cancels", async () => {
+    const controller = new AbortController();
+    const hangingFetch = vi.fn((_url: string, init?: RequestInit) => new Promise<never>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    }));
+    vi.stubGlobal("fetch", hangingFetch);
+
+    const pending = new NvidiaProvider("test-key", "example/model")
+      .complete([], [], controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toThrow(/request was cancelled/i);
+    expect(hangingFetch).toHaveBeenCalledOnce();
   });
 });

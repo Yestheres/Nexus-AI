@@ -28,6 +28,7 @@ export default function ChatScreen() {
   const database = useMemo(() => new ExpoSqliteConnection(nativeDatabase), [nativeDatabase]);
   const router = useRouter();
   const listRef = useRef<FlatList<StoredMessage>>(null);
+  const activeRequest = useRef<AbortController | null>(null);
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StoredMessage[]>([]);
@@ -65,6 +66,8 @@ export default function ChatScreen() {
   useEffect(() => {
     if (messages.length) listRef.current?.scrollToEnd({ animated: true });
   }, [messages, loading]);
+
+  useEffect(() => () => activeRequest.current?.abort(), []);
 
   const startNewChat = useCallback(() => {
     setActiveId(null);
@@ -125,12 +128,15 @@ export default function ChatScreen() {
     setDraft("");
     setMessages((current) => [...current, optimistic]);
     setLoading(true);
+    const controller = new AbortController();
+    activeRequest.current = controller;
     try {
       const { conversationId, answer } = await sendChatMessage(
         database,
         providers.create("nvidia", { apiKey, model }),
         activeId,
         content,
+        controller.signal,
       );
       setActiveId(conversationId);
       setMessages((current) => [
@@ -141,10 +147,17 @@ export default function ChatScreen() {
     } catch (cause) {
       setMessages((current) => current.filter((message) => message.id !== optimistic.id));
       setDraft(content);
-      setError(cause instanceof Error ? cause.message : "The request failed. Please try again.");
+      setError(controller.signal.aborted
+        ? "Request cancelled. Your message is kept as a draft."
+        : cause instanceof Error ? cause.message : "The request failed. Please try again.");
     } finally {
+      if (activeRequest.current === controller) activeRequest.current = null;
       setLoading(false);
     }
+  }
+
+  function cancelRequest(): void {
+    activeRequest.current?.abort();
   }
 
   const renderMessage = useCallback(({ item }: { item: StoredMessage }) => (
@@ -222,6 +235,7 @@ export default function ChatScreen() {
               loading={loading}
               onChange={setDraft}
               onSubmit={() => void sendMessage()}
+              onCancel={cancelRequest}
             />
             <Text style={styles.disclaimer}>NEXUS AI can make mistakes. Check important information.</Text>
           </View>

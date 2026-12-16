@@ -22,11 +22,22 @@ export class NvidiaProvider implements AIProvider {
     this.label = `NVIDIA NIM · ${model}`;
   }
 
-  async complete(messages: ChatMessage[], tools: ToolDefinition[]): Promise<ProviderCompletion> {
+  async complete(
+    messages: ChatMessage[],
+    tools: ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<ProviderCompletion> {
     if (!this.apiKey) throw new Error("Add your NVIDIA API key in Settings to start chatting.");
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90_000);
+    let timedOut = false;
+    const abortFromCaller = () => controller.abort();
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener("abort", abortFromCaller, { once: true });
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 90_000);
     let response: Response;
     let payload: unknown;
     try {
@@ -70,8 +81,14 @@ export class NvidiaProvider implements AIProvider {
       }
       payload = await response.json();
     } catch (error) {
-      if (controller.signal.aborted) {
+      if (signal?.aborted) {
+        throw new Error("NVIDIA NIM request was cancelled.");
+      }
+      if (timedOut) {
         throw new Error("NVIDIA NIM request timed out after 90 seconds.");
+      }
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error("NVIDIA NIM request was interrupted. Check your connection and retry.");
       }
       if (error instanceof TypeError) {
         throw new Error("Could not connect to NVIDIA NIM. Check your internet connection and retry.");
@@ -79,6 +96,7 @@ export class NvidiaProvider implements AIProvider {
       throw error;
     } finally {
       clearTimeout(timeout);
+      signal?.removeEventListener("abort", abortFromCaller);
     }
     if (!isRecord(payload) || !Array.isArray(payload.choices) || !isRecord(payload.choices[0])) {
       throw new Error("NVIDIA NIM returned an unexpected completion response.");

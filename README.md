@@ -1,6 +1,6 @@
 # NEXUS AI
 
-NEXUS AI is an Android-first AI chat application built with React Native and Expo. The first release connects to NVIDIA NIM, keeps conversations in an on-device SQLite database, and stores the API key with Android secure storage.
+NEXUS AI is an Android-first AI chat app built with React Native and Expo. It connects directly to NVIDIA NIM, stores conversations in on-device SQLite, and stores the API key with Android secure storage.
 
 ## Architecture
 
@@ -19,33 +19,47 @@ packages/core
 └── Shared provider, message, and tool contracts
 ```
 
-Provider adapters and tools are registered as separate modules. Adding another provider means implementing `AIProvider` and registering its factory. New tools must declare their input schema and run locally; tools that access private device data or make external changes must add explicit user consent and Android runtime permissions before registration.
+Provider adapters and tools are registered as separate modules. A provider implements `AIProvider` and is added to the provider registry. A tool declares its input schema and local executor; tools that access private device data or make external changes must add user consent and Android runtime permissions.
 
-## Requirements
+## Build an installable APK with EAS
 
-- Node.js 22.13 or newer (Node 26 is supported).
-- npm 10 or newer.
-- Android Studio and an Android SDK for building/running on an emulator or device.
-- An NVIDIA NIM API key and access to a model that supports tool calling.
-
-This checkout environment has Node and npm, but no Android SDK or emulator. JavaScript bundling and TypeScript tests can run here; a native APK build and on-device interaction must be verified on a machine with Android tooling.
-
-## Run on Android
+Requirements: Node.js 22.13+, npm 10+, an Expo account, and an NVIDIA NIM API key. EAS builds remotely; Android Studio, Android SDK, and ADB are not required on the machine that queues the build.
 
 ```sh
 npm install
-npm run start
+cd apps/mobile
+npx --yes eas-cli@latest login
+npx --yes eas-cli@latest init
+cd ../..
+npm run build:apk
 ```
 
-Press `a` in the Expo terminal to launch an attached Android emulator, or connect a device with USB debugging enabled. To generate the native Android project and run it directly:
+`eas init` links the app to an Expo project and adds its public project ID to the app configuration. The `preview` profile in `apps/mobile/eas.json` requests an internally distributable APK. EAS prints a build page URL when the job is queued. After it completes, open that page and download the APK (or scan its install QR code) on the Android device. The `production` profile creates an Android App Bundle instead.
+
+On the phone, allow installation from the browser or file manager that downloaded the APK, then open the downloaded file to install it. This repository does not yet contain a generated APK; this checkout has no Expo login/token, so no EAS build has been started or represented as complete.
+
+For local development with an installed Android SDK and a connected device/emulator:
 
 ```sh
+npm run start
 npm run android
 ```
 
-Open **Settings** in the app, enter the NVIDIA API key, and save. The default model is `meta/llama-3.1-70b-instruct`; use the model ID enabled for your NVIDIA account if it differs.
+## Configure NVIDIA and test Tool Calling
 
-## Checks
+Open **Settings** in the installed app, enter the NVIDIA API key, and save. The key stays in Android encrypted storage and is sent only in the authorization header to NVIDIA NIM. Do not paste the key into chat. The default model is `meta/llama-3.1-70b-instruct`; choose a model enabled for your NVIDIA account that supports function/tool calling.
+
+With the device online, test these prompts separately:
+
+1. `Use the calculator tool to compute 137 * 29, then explain the result.`
+2. `Use the current date/time tool and tell me the current UTC time.`
+3. `Calculate 3 * 7 and report the current UTC time using the available tools.`
+
+The app sends tool schemas with `tool_choice: "auto"`, executes returned tool calls locally, sends their results back as `role: "tool"` messages, and requests a final answer. These prompts are a manual verification checklist, not evidence that a live NVIDIA call has already succeeded. A live test requires an API key and an installed app.
+
+While a request is running, the composer shows a stop button. Tapping it aborts the HTTP request; the draft is restored and no incomplete exchange is saved. Network failures, HTTP errors, empty provider responses, and the 90-second timeout are shown as errors rather than generated fallback answers.
+
+## Development checks
 
 ```sh
 npm test
@@ -53,13 +67,13 @@ npm run typecheck
 npm run build
 ```
 
-`npm run build` exports the Android JavaScript bundle. It does not create an APK; an Android SDK is needed for `npm run android` or a production EAS build.
+`npm run build` exports the Android JavaScript bundle locally. `npm run build:apk` queues the native Android build on EAS and requires an authenticated Expo account plus the project link created by `eas init`.
 
 ## Android and privacy boundaries
 
-- Chat history is stored in the app's local SQLite database. Android cloud/device backup is disabled in the app configuration.
+- Chat history is stored in the app's local SQLite database. Android cloud/device backup is disabled.
 - The NVIDIA key is stored using Expo SecureStore, backed by Android encrypted storage. The app sends it only to `integrate.api.nvidia.com`.
-- Network requests and tool execution happen while the app is in the foreground. Android may pause or terminate background work; NEXUS AI does not use a background service.
-- The current tool set is deliberately limited to local arithmetic and the current UTC time. There is no filesystem, microphone, contacts, location, or arbitrary shell access.
-- The NVIDIA API key is not a backend secret: a rooted device or compromised app process can still expose credentials in use. Use a scoped key and revoke it if the device is lost.
-- AI output is not streamed in this first version. The UI shows an in-progress state until the provider returns a complete response.
+- Network requests and tools run while the app is foregrounded. Android may pause or terminate background work; NEXUS AI does not use a background service.
+- The current tool set is deliberately limited to local arithmetic and current UTC time. There is no filesystem, microphone, contacts, location, or arbitrary shell access.
+- A rooted device or compromised app process can still expose a key in use. Use a scoped key and revoke it if the device is lost.
+- AI output is not streamed in this version. The UI shows an in-progress state until the provider returns a complete response.

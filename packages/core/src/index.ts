@@ -38,7 +38,11 @@ export interface ProviderCompletion {
 export interface AIProvider {
   readonly id: string;
   readonly label: string;
-  complete(messages: ChatMessage[], tools: ToolDefinition[]): Promise<ProviderCompletion>;
+  complete(
+    messages: ChatMessage[],
+    tools: ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<ProviderCompletion>;
 }
 
 export type ProviderFactory = (configuration: {

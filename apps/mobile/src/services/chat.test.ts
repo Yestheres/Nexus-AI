@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AIProvider, ChatMessage, ProviderCompletion, ToolDefinition } from "@nexus/core";
+import type { AIProvider, ChatMessage, ProviderCompletion, ToolCall, ToolDefinition } from "@nexus/core";
 import type { SqliteConnection } from "@/storage/database";
 import { getMessages, initializeDatabase, listConversations } from "@/storage/database";
 import { NvidiaProvider } from "@/providers/nvidia";
@@ -45,16 +45,21 @@ class ToolCallingProvider implements AIProvider {
   readonly id = "test-provider";
   readonly label = "Test provider";
   readonly requests: ChatMessage[][] = [];
+  readonly offeredTools: ToolDefinition[][] = [];
   private step = 0;
 
-  async complete(messages: ChatMessage[], _tools: ToolDefinition[]): Promise<ProviderCompletion> {
+  constructor(private readonly call: ToolCall = {
+    id: "call-calculator",
+    name: "calculate",
+    arguments: '{"expression":"(12 + 8) / 4"}',
+  }) {}
+
+  async complete(messages: ChatMessage[], tools: ToolDefinition[]): Promise<ProviderCompletion> {
     this.requests.push(structuredClone(messages));
+    this.offeredTools.push(structuredClone(tools));
     this.step++;
     if (this.step === 1) {
-      return {
-        content: null,
-        toolCalls: [{ id: "call-calculator", name: "calculate", arguments: '{"expression":"(12 + 8) / 4"}' }],
-      };
+      return { content: null, toolCalls: [this.call] };
     }
     return { content: "The result is 5.", toolCalls: [] };
   }
@@ -79,6 +84,8 @@ describe("chat tool-calling workflow", () => {
 
     expect(result.answer).toBe("The result is 5.");
     expect(provider.requests).toHaveLength(2);
+    expect(provider.offeredTools[0].map((tool) => tool.name))
+      .toEqual(expect.arrayContaining(["calculate", "get_current_datetime"]));
     expect(provider.requests[1].find((message) => message.role === "tool")).toMatchObject({
       toolCallId: "call-calculator",
       content: '{"result":5}',
@@ -87,6 +94,24 @@ describe("chat tool-calling workflow", () => {
       { role: "user", content: "Calculate (12 + 8) / 4" },
       { role: "assistant", content: "The result is 5." },
     ]);
+  });
+
+  it("executes get_current_datetime and gives the result back to the provider", async () => {
+    database = new MemorySqliteConnection();
+    await initializeDatabase(database);
+    const provider = new ToolCallingProvider({
+      id: "call-time",
+      name: "get_current_datetime",
+      arguments: "{}",
+    });
+
+    await sendChatMessage(database, provider, null, "What time is it now?");
+    const toolResult = provider.requests[1].find((message) => message.role === "tool");
+    const value = JSON.parse(toolResult?.content ?? "{}") as { currentDateTime?: string; timeZone?: string };
+
+    expect(value.timeZone).toBe("UTC");
+    expect(Number.isNaN(Date.parse(value.currentDateTime ?? ""))).toBe(false);
+    expect(provider.requests[0][0].content).toContain("get_current_datetime");
   });
 
   it("does not copy provider credentials into model messages or persisted history", async () => {
@@ -127,6 +152,24 @@ describe("chat tool-calling workflow", () => {
 
     await expect(sendChatMessage(database, failingProvider, null, "Please answer"))
       .rejects.toThrow("NVIDIA NIM request timed out.");
+    await expect(listConversations(database)).resolves.toEqual([]);
+  });
+
+  it("does not save a conversation when the user cancels an in-flight provider call", async () => {
+    database = new MemorySqliteConnection();
+    await initializeDatabase(database);
+    const provider: AIProvider = {
+      id: "slow-provider",
+      label: "Slow provider",
+      complete: async (_messages, _tools, signal) => new Promise<ProviderCompletion>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("NVIDIA NIM request was cancelled.")));
+      }),
+    };
+    const controller = new AbortController();
+    const pending = sendChatMessage(database, provider, null, "Cancel this request", controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toThrow(/cancelled/i);
     await expect(listConversations(database)).resolves.toEqual([]);
   });
 });
